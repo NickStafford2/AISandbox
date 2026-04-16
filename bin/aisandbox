@@ -22,7 +22,7 @@ Commands:
   build      Build the Docker image.
   shell      Open an interactive bash shell in the container.
   codex      Start Codex in the mounted project with networking disabled.
-  codex-ro   Start Codex in the read only mounted project with normal Docker networking.
+  codex-ro   Start Codex in a read-only mounted project with networking disabled.
   codex-net  Start Codex in the mounted project with normal Docker networking.
   codex-full Start Codex with full access (no sandbox restrictions). (Unsafe)
   down       Stop and remove the container for that project.
