@@ -14,6 +14,7 @@ Usage:
   ./bin/aisandbox shell /absolute/path/to/project
   ./bin/aisandbox codex /absolute/path/to/project
   ./bin/aisandbox codex-net /absolute/path/to/project
+  ./bin/aisandbox codex-ro /absolute/path/to/project
   ./bin/aisandbox down /absolute/path/to/project
 
 Commands:
@@ -122,6 +123,27 @@ create_container() {
     tail -f /dev/null >/dev/null
 }
 
+create_container_read_only() {
+  local container_name="$1"
+  local project_path="$2"
+  local network_mode="$3"
+
+  docker run -d \
+    --name "$container_name" \
+    --hostname "$container_name" \
+    --network "$network_mode" \
+    --label aisandbox.project_path="$project_path" \
+    --label aisandbox.network_mode="$network_mode" \
+    --label aisandbox.mount_mode="ro" \
+    --cap-drop=ALL \
+    --security-opt no-new-privileges:true \
+    -e TERM="${TERM:-xterm-256color}" \
+    -v "$project_path:/workspace:ro" \
+    -w /workspace \
+    "$IMAGE_NAME" \
+    tail -f /dev/null >/dev/null
+}
+
 ensure_container_running() {
   local project_path="$1"
   local network_mode="$2"
@@ -202,6 +224,13 @@ handle_codex_net() {
   exec_codex "$project_path"
 }
 
+handle_codex_ro() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  ensure_container_running_read_only "$project_path" "none"
+  exec_codex "$project_path"
+}
+
 handle_down() {
   local project_path="$1"
   validate_project_path "$project_path"
@@ -232,6 +261,10 @@ main() {
   codex-net)
     require_exactly_one_arg "${@:2}"
     handle_codex_net "$2"
+    ;;
+  codex-ro)
+    require_exactly_one_arg "${@:2}"
+    handle_codex_ro "$2"
     ;;
   down)
     require_exactly_one_arg "${@:2}"
