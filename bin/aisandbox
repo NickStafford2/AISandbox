@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+IMAGE_NAME="${IMAGE_NAME:-aisandbox:latest}"
+CONTAINER_PREFIX="${CONTAINER_PREFIX:-aisandbox}"
+NETWORK_MODE="${NETWORK_MODE:-none}"
+
+usage() {
+  cat <<'EOF'
+AISandbox
+
+Usage:
+  ./bin/aisandbox build
+  ./bin/aisandbox shell /absolute/path/to/project
+  ./bin/aisandbox codex /absolute/path/to/project
+  ./bin/aisandbox codex-net /absolute/path/to/project
+  ./bin/aisandbox down /absolute/path/to/project
+
+Commands:
+  build      Build the Docker image.
+  shell      Open an interactive bash shell in the container.
+  codex      Start Codex in the mounted project with networking disabled.
+  codex-net  Start Codex in the mounted project with normal Docker networking.
+  down       Stop and remove the container for that project.
+
+Notes:
+  - Mount only one project at a time.
+  - Use an absolute project path.
+  - The container name is derived from the project path.
+EOF
+}
+
+require_docker() {
+  command -v docker >/dev/null 2>&1 || {
+    echo "Docker is required but not installed or not on PATH." >&2
+    exit 1
+  }
+}
+
+project_name_from_path() {
+  local project_path="$1"
+  basename "$project_path" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9._-' '-'
+}
+
+container_name_for_path() {
+  local project_path="$1"
+  local project_name
+  project_name="$(project_name_from_path "$project_path")"
+  echo "${CONTAINER_PREFIX}-${project_name}"
+}
+
+validate_project_path() {
+  local project_path="$1"
+  if [[ ! "$project_path" = /* ]]; then
+    echo "Project path must be absolute: $project_path" >&2
+    exit 1
+  fi
+  if [[ ! -d "$project_path" ]]; then
+    echo "Project directory does not exist: $project_path" >&2
+    exit 1
+  fi
+}
+
+build_image() {
+  docker build -t "$IMAGE_NAME" .
+}
+
+ensure_container_running() {
+  local project_path="$1"
+  local network_mode="$2"
+  local container_name
+  container_name="$(container_name_for_path "$project_path")"
+
+  if docker ps --format '{{.Names}}' | grep -Fxq "$container_name"; then
+    return 0
+  fi
+
+  if docker ps -a --format '{{.Names}}' | grep -Fxq "$container_name"; then
+    docker start "$container_name" >/dev/null
+    return 0
+  fi
+
+  docker run -d         --name "$container_name"         --hostname "$container_name"         --network "$network_mode"         -e TERM="${TERM:-xterm-256color}"         -v "$project_path:/workspace"         -w /workspace         "$IMAGE_NAME"         tail -f /dev/null >/dev/null
+}
+
+exec_shell() {
+  local project_path="$1"
+  local container_name
+  container_name="$(container_name_for_path "$project_path")"
+  docker exec -it "$container_name" bash
+}
+
+exec_codex() {
+  local project_path="$1"
+  local container_name
+  container_name="$(container_name_for_path "$project_path")"
+  docker exec -it "$container_name" codex --sandbox danger-full-access
+}
+
+remove_container() {
+  local project_path="$1"
+  local container_name
+  container_name="$(container_name_for_path "$project_path")"
+  if docker ps -a --format '{{.Names}}' | grep -Fxq "$container_name"; then
+    docker rm -f "$container_name" >/dev/null
+    echo "Removed $container_name"
+  else
+    echo "No container found for $project_path"
+  fi
+}
+
+main() {
+  require_docker
+
+  local command="${1:-}"
+  case "$command" in
+    build)
+      build_image
+      ;;
+    shell)
+      [[ $# -eq 2 ]] || { usage; exit 1; }
+      validate_project_path "$2"
+      ensure_container_running "$2" "$NETWORK_MODE"
+      exec_shell "$2"
+      ;;
+    codex)
+      [[ $# -eq 2 ]] || { usage; exit 1; }
+      validate_project_path "$2"
+      ensure_container_running "$2" "none"
+      exec_codex "$2"
+      ;;
+    codex-net)
+      [[ $# -eq 2 ]] || { usage; exit 1; }
+      validate_project_path "$2"
+      ensure_container_running "$2" "bridge"
+      exec_codex "$2"
+      ;;
+    down)
+      [[ $# -eq 2 ]] || { usage; exit 1; }
+      validate_project_path "$2"
+      remove_container "$2"
+      ;;
+    ""|-h|--help|help)
+      usage
+      ;;
+    *)
+      echo "Unknown command: $command" >&2
+      usage
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"
