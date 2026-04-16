@@ -42,7 +42,6 @@ Repositories can contain:
 
 * one reusable Docker image with Codex preinstalled
 * simple CLI instead of long `docker run` commands
-* networking disabled by default
 * one container per project
 * non-root execution
 * multiple safety levels (read-only → full access)
@@ -67,7 +66,6 @@ Repositories can contain:
 
 * Codex sandbox: `read-only`
 * Filesystem: read-only
-* Network: disabled
 
 Use for:
 
@@ -85,7 +83,6 @@ Use for:
 
 * Codex sandbox: `workspace-write`
 * Filesystem: writable (workspace only)
-* Network: disabled
 
 Use for:
 
@@ -99,28 +96,6 @@ Notes:
 
 ---
 
-## 🌐 Network-enabled mode
-
-```bash
-./bin/aisandbox codex-net /absolute/path/to/project
-```
-
-* Codex sandbox: `workspace-write`
-* Filesystem: writable
-* Network: enabled
-
-Use only when:
-
-* installing dependencies
-* calling APIs
-
-⚠️ Risk:
-
-* data exfiltration
-* remote code execution
-* Git push/pull if credentials are present
-
----
 
 ## 🔥 Full access mode (ADVANCED / UNSAFE)
 
@@ -169,12 +144,11 @@ Use only when:
 
 # Trust Levels
 
-| Mode       | Sandbox            | Filesystem | Network | Risk        |
-| ---------- | ------------------ | ---------- | ------- | ----------- |
-| codex-ro   | read-only          | Read-only  | None    | 🟢 Lowest   |
-| codex      | workspace-write    | Limited    | None    | 🟡 Medium   |
-| codex-net  | workspace-write    | Limited    | Yes     | 🟠 Elevated |
-| codex-full | danger-full-access | Full       | Depends | 🔴 Highest  |
+| Mode       | Sandbox            | Filesystem |  Risk       |
+| ---------- | ------------------ | ---------- | ----------- |
+| codex-ro   | read-only          | Read-only  | 🟢 Lowest   |
+| codex      | workspace-write    | Limited    | 🟡 Medium   |
+| codex-full | danger-full-access | Full       | 🔴 Highest  |
 
 ---
 
@@ -243,7 +217,6 @@ Result:
 
 * Default to `codex-ro`
 * Use `codex` only for trusted repos
-* Avoid `codex-net` unless necessary
 * Use `codex-full` only intentionally
 * Mount only one project at a time
 * treat containers as disposable

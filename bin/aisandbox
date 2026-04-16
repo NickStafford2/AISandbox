@@ -11,21 +11,19 @@ AISandbox
 
 Usage:
   ./bin/aisandbox build
-  ./bin/aisandbox shell /absolute/path/to/project
-  ./bin/aisandbox codex-ro /absolute/path/to/project
-  ./bin/aisandbox codex /absolute/path/to/project
-  ./bin/aisandbox codex-net /absolute/path/to/project
+  ./bin/aisandbox shell      /absolute/path/to/project
+  ./bin/aisandbox codex-ro   /absolute/path/to/project
+  ./bin/aisandbox codex      /absolute/path/to/project
   ./bin/aisandbox codex-full /absolute/path/to/project
-  ./bin/aisandbox down /absolute/path/to/project
+  ./bin/aisandbox down       /absolute/path/to/project
 
 Commands:
-  build      Build the Docker image.
-  shell      Open an interactive bash shell in the container.
-  codex      Start Codex in the mounted project with networking disabled.
-  codex-ro   Start Codex in a read-only mounted project with networking disabled.
-  codex-net  Start Codex in the mounted project with normal Docker networking.
-  codex-full Start Codex with full access (no sandbox restrictions). (Unsafe)
-  down       Stop and remove the container for that project.
+  build       Build the Docker image.
+  shell       Open an interactive bash shell in the container.
+  codex-ro    Start Codex in a read-only mounted project with network enabled.
+  codex       Start Codex in a writable mounted project with network enabled.
+  codex-full  Start Codex with danger-full-access in a writable mounted project. (Unsafe)
+  down        Stop and remove the container for that project.
 
 Notes:
   - Mount only one project at a time.
@@ -117,31 +115,11 @@ create_container() {
     --network "$network_mode" \
     --label aisandbox.project_path="$project_path" \
     --label aisandbox.network_mode="$network_mode" \
+    --label aisandbox.mount_mode="rw" \
     --cap-drop=ALL \
     --security-opt no-new-privileges:true \
     -e TERM="${TERM:-xterm-256color}" \
     -v "$project_path:/workspace" \
-    -w /workspace \
-    "$IMAGE_NAME" \
-    tail -f /dev/null >/dev/null
-}
-
-create_container_read_only() {
-  local container_name="$1"
-  local project_path="$2"
-  local network_mode="$3"
-
-  docker run -d \
-    --name "$container_name" \
-    --hostname "$container_name" \
-    --network "$network_mode" \
-    --label aisandbox.project_path="$project_path" \
-    --label aisandbox.network_mode="$network_mode" \
-    --label aisandbox.mount_mode="ro" \
-    --cap-drop=ALL \
-    --security-opt no-new-privileges:true \
-    -e TERM="${TERM:-xterm-256color}" \
-    -v "$project_path:/workspace:ro" \
     -w /workspace \
     "$IMAGE_NAME" \
     tail -f /dev/null >/dev/null
@@ -184,12 +162,13 @@ exec_shell() {
   docker exec -it "$container_name" bash
 }
 
-exec_codex() {
+exec_codex_with_sandbox() {
   local project_path="$1"
+  local sandbox_mode="$2"
   local container_name
 
   container_name="$(container_name_for_path "$project_path")"
-  docker exec -it "$container_name" codex --sandbox workspace-write
+  docker exec -it "$container_name" codex --sandbox "$sandbox_mode"
 }
 
 confirm_dangerous() {
@@ -230,11 +209,28 @@ ensure_container_running_read_only() {
   local project_path="$1"
   local network_mode="$2"
   local container_name
+  local actual_network_mode
+  local actual_mount_mode
 
   container_name="$(container_name_for_path "$project_path")"
 
   if container_exists "$container_name"; then
-    recreate_container "$container_name"
+    actual_network_mode="$(get_container_label "$container_name" "aisandbox.network_mode")"
+    actual_mount_mode="$(get_container_label "$container_name" "aisandbox.mount_mode")"
+
+    if [[ "$actual_network_mode" != "$network_mode" ]] || [[ "$actual_mount_mode" != "ro" ]]; then
+      echo "Recreating $container_name to match read-only mode"
+      recreate_container "$container_name"
+    fi
+  fi
+
+  if container_is_running "$container_name"; then
+    return 0
+  fi
+
+  if container_exists "$container_name"; then
+    start_existing_container "$container_name"
+    return 0
   fi
 
   create_container_read_only "$container_name" "$project_path" "$network_mode"
@@ -247,33 +243,26 @@ handle_shell() {
   exec_shell "$project_path"
 }
 
+handle_codex_ro() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  ensure_container_running_read_only "$project_path" "bridge"
+  exec_codex_with_sandbox "$project_path" "read-only"
+}
+
 handle_codex() {
   local project_path="$1"
   validate_project_path "$project_path"
-  ensure_container_running "$project_path" "none"
-  exec_codex "$project_path"
-}
-
-handle_codex_net() {
-  local project_path="$1"
-  validate_project_path "$project_path"
   ensure_container_running "$project_path" "bridge"
-  exec_codex "$project_path"
+  exec_codex_with_sandbox "$project_path" "workspace-write"
 }
 
 handle_codex_full() {
   local project_path="$1"
   validate_project_path "$project_path"
   confirm_dangerous
-  ensure_container_running "$project_path" "none"
+  ensure_container_running "$project_path" "bridge"
   exec_codex_full "$project_path"
-}
-
-handle_codex_ro() {
-  local project_path="$1"
-  validate_project_path "$project_path"
-  ensure_container_running_read_only "$project_path" "none"
-  exec_codex "$project_path"
 }
 
 handle_down() {
@@ -299,17 +288,13 @@ main() {
     require_exactly_one_arg "${@:2}"
     handle_shell "$2"
     ;;
-  codex)
-    require_exactly_one_arg "${@:2}"
-    handle_codex "$2"
-    ;;
-  codex-net)
-    require_exactly_one_arg "${@:2}"
-    handle_codex_net "$2"
-    ;;
   codex-ro)
     require_exactly_one_arg "${@:2}"
     handle_codex_ro "$2"
+    ;;
+  codex)
+    require_exactly_one_arg "${@:2}"
+    handle_codex "$2"
     ;;
   codex-full)
     require_exactly_one_arg "${@:2}"
