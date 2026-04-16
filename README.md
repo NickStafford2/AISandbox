@@ -1,10 +1,18 @@
 # AISandbox
 
-A small Docker-based launcher for running Codex against exactly one project directory at a time.
+AISandbox is a small Docker-based launcher for running Codex against exactly one project directory at a time.
 
 This project is built around a simple idea:
 
-> Docker is the isolation boundary — not Codex.
+> Docker is the isolation boundary. Codex runs inside that boundary.
+
+AISandbox provides three Codex modes:
+
+- `codex-ro` for read-only inspection
+- `codex` for normal editing
+- `codex-full` for unrestricted Codex access inside the container
+
+All modes use network access.
 
 ---
 
@@ -12,39 +20,46 @@ This project is built around a simple idea:
 
 AISandbox assumes:
 
-* Your **host machine is trusted**
-* The **mounted repository may NOT be trusted**
-* Codex has **full control inside the container**
+- your host machine is trusted
+- the mounted repository may not be trusted
+- Codex has control inside the container you launch for that project
 
-Codex itself provides sandboxing (`read-only`, `workspace-write`, `danger-full-access`), but AISandbox treats Docker as the primary security layer. ([Codex CLI][1])
+Codex provides its own sandbox modes such as `read-only`, `workspace-write`, and `danger-full-access`, but AISandbox treats Docker as the primary boundary.
+
+In practice, AISandbox relies on:
+
+- mounting only one project at a time
+- not mounting your home directory
+- running as a non-root user inside the container
+- choosing the right combination of Docker mount mode and Codex sandbox mode
 
 ---
 
-## ⚠️ Critical Warning
+## Critical Warning
 
-**Do NOT run AISandbox against untrusted repositories in writable or full-access mode.**
+Do not run AISandbox against untrusted repositories in writable or full-access mode.
 
 Repositories can contain:
 
-* malicious scripts
-* prompt injection attacks
-* destructive commands
+- malicious scripts
+- prompt injection attempts
+- destructive commands
 
-👉 If you are unsure, use:
+If you only want to inspect or analyze a repository, use:
 
 ```bash
-./bin/aisandbox codex-ro /path/to/project
-```
+./bin/aisandbox codex-ro /absolute/path/to/project
+````
 
 ---
 
 ## What this gives you
 
 * one reusable Docker image with Codex preinstalled
-* simple CLI instead of long `docker run` commands
-* one container per project
-* non-root execution
-* multiple safety levels (read-only → full access)
+* a simple CLI instead of long `docker run` commands
+* one disposable container per project
+* non-root execution inside the container
+* a small set of clear trust modes
 
 ---
 
@@ -56,202 +71,195 @@ Repositories can contain:
 
 ---
 
-# Usage
+## Usage
 
-## 🔒 Read-only mode (RECOMMENDED)
+### Read-only mode
 
 ```bash
 ./bin/aisandbox codex-ro /absolute/path/to/project
 ```
 
-* Codex sandbox: `read-only`
-* Filesystem: read-only
+Behavior:
+
+* project directory is mounted read-only
+* Codex runs with `--sandbox read-only`
+* network is enabled
 
 Use for:
 
 * reviewing code
-* analyzing repos
-* working with untrusted code
+* analyzing repositories
+* inspecting untrusted projects without modifying them
 
 ---
 
-## ✏️ Standard mode (balanced)
+### Standard mode
 
 ```bash
 ./bin/aisandbox codex /absolute/path/to/project
 ```
 
-* Codex sandbox: `workspace-write`
-* Filesystem: writable (workspace only)
+Behavior:
+
+* project directory is mounted writable
+* Codex runs with `--sandbox workspace-write`
+* network is enabled
 
 Use for:
 
 * normal development
-* editing files safely
+* making code edits
+* working in trusted repositories
 
 Notes:
 
-* `.git/` remains protected by Codex
-* writes are limited to the workspace ([Codex CLI][1])
+* this is the balanced default for actual work
+* Codex sandboxing still applies inside the container
 
 ---
 
-
-## 🔥 Full access mode (ADVANCED / UNSAFE)
+### Full-access mode
 
 ```bash
 ./bin/aisandbox codex-full /absolute/path/to/project
 ```
 
-* Codex sandbox: `danger-full-access`
-* Filesystem: unrestricted inside container
-* Network: depends on Docker mode
-* No sandbox protections
+Behavior:
 
-This disables Codex sandboxing entirely. ([DeepWiki][2])
+* project directory is mounted writable
+* Codex runs with `--sandbox danger-full-access`
+* network is enabled
 
 Use only when:
 
-* debugging sandbox issues
-* running inside a trusted container environment
-* you explicitly want no restrictions
+* you intentionally want to remove Codex sandbox protections
+* you are debugging sandbox limitations
+* you trust both the repository and the container environment
 
-⚠️ This mode allows:
-
-* unrestricted file modification
-* arbitrary command execution
-* potential destructive actions
-
-👉 Treat this like `sudo` for your AI.
+This mode is the highest-risk option.
 
 ---
 
-## 🖥️ Shell access
+### Shell access
 
 ```bash
 ./bin/aisandbox shell /absolute/path/to/project
 ```
 
+Behavior:
+
+* project directory is mounted writable
+* network is enabled
+* starts an interactive bash shell in the project container
+
+Use for:
+
+* manual inspection
+* debugging the container environment
+* running commands yourself instead of through Codex
+
 ---
 
-## 🧹 Cleanup
+### Cleanup
 
 ```bash
 ./bin/aisandbox down /absolute/path/to/project
 ```
 
----
-
-# Trust Levels
-
-| Mode       | Sandbox            | Filesystem |  Risk       |
-| ---------- | ------------------ | ---------- | ----------- |
-| codex-ro   | read-only          | Read-only  | 🟢 Lowest   |
-| codex      | workspace-write    | Limited    | 🟡 Medium   |
-| codex-full | danger-full-access | Full       | 🔴 Highest  |
+Stops and removes the container associated with that project path.
 
 ---
 
-# Key Security Concepts
+## Trust Levels
 
-## Docker is the real sandbox
-
-* Codex controls behavior inside the container
-* Docker controls what the container can access
-
-AISandbox relies on:
-
-* mounting only one directory
-* no access to your home directory
-* optional network isolation
+| Command      | Project Mount | Codex Sandbox        | Network | Risk                   |
+| ------------ | ------------- | -------------------- | ------- | ---------------------- |
+| `codex-ro`   | read-only     | `read-only`          | on      | low                    |
+| `codex`      | writable      | `workspace-write`    | on      | medium                 |
+| `codex-full` | writable      | `danger-full-access` | on      | high                   |
+| `shell`      | writable      | none                 | on      | depends on what you do |
 
 ---
 
-## Read-only mode is the safest option
+## Container Behavior
 
-Even without network access, writable environments can:
+AISandbox creates one container per project path.
 
-* modify your repository
-* introduce bugs or malicious code
-* corrupt files
+That container is labeled with the project path and mount mode. If you switch between read-only and writable modes for the same project, AISandbox recreates the container so the mount mode stays correct.
 
-Read-only mode prevents all writes.
+This keeps behavior simple and avoids stale configuration.
 
 ---
 
-## Workspace-write is the safe default for development
+## Git and Credentials
 
-* allows editing files
-* protects critical paths like `.git`
-* limits write scope
-
----
-
-## Full access removes all Codex protections
-
-`danger-full-access` disables:
-
-* filesystem restrictions
-* sandbox enforcement
-
-Use only if Docker isolation is sufficient.
-
----
-
-## Git and credentials
-
-AISandbox does NOT:
+AISandbox does not:
 
 * mount your home directory
-* expose SSH keys
+* automatically expose your SSH keys
 * automatically configure Git trust
 
-Result:
+As a result:
 
-* Git push/pull typically fails unless configured
-* repositories are treated as untrusted
+* Git push and pull may fail until you configure credentials
+* mounted repositories are treated conservatively
+* credentials must be provided intentionally
+
+If you want to copy Codex CLI auth into the container, use:
+
+```bash
+./bin/auth-sync /absolute/path/to/project
+```
 
 ---
 
-# Good Practices
+## Good Practices
 
-* Default to `codex-ro`
-* Use `codex` only for trusted repos
-* Use `codex-full` only intentionally
-* Mount only one project at a time
+* default to `codex-ro` when inspecting unfamiliar code
+* use `codex` for normal trusted development
+* use `codex-full` only deliberately
+* mount only one project at a time
 * treat containers as disposable
 
 ---
 
-# Limitations
+## Limitations
 
-AISandbox is not a perfect sandbox.
+AISandbox is a practical wrapper, not a perfect sandbox.
 
-It does NOT protect against:
+It does not protect against:
 
-* malicious code in trusted repos
-* user mistakes (copy/paste, approvals)
-* intentional misuse of network mode
+* malicious code in repositories you choose to trust
+* unsafe commands you approve or run yourself
+* destructive behavior in `codex-full`
+* mistakes made in a writable container
 
-Security depends on:
+Security still depends on:
 
 * Docker isolation
-* user judgment
-* correct mode selection
+* your mode selection
+* your judgment
 
 ---
 
-# Summary
+## Summary
 
-AISandbox gives you a **practical, layered safety model**:
+AISandbox gives you a simple model:
 
-* Codex sandbox → controls behavior
-* Docker → controls access
-* You → control risk level
+* Docker controls what the container can access
+* mount mode controls whether the project is writable
+* Codex sandbox mode controls how much freedom Codex has inside the container
+* you choose the risk level
 
-👉 When in doubt, use **read-only mode**.
+When in doubt, use `codex-ro`.
 
----
+## Auth Sync
 
-[1]: https://openai-codex.mintlify.app/concepts/sandboxing?utm_source=chatgpt.com "Sandboxing - Codex CLI"
-[2]: https://deepwiki.com/openai/codex/6.3-configuration-management?utm_source=chatgpt.com "Sandboxing and Security Policies | openai/codex | DeepWiki"
+If you already logged in with Codex on the host and want to copy that auth into a running project container:
+
+```bash
+./bin/auth-sync /absolute/path/to/project
+````
+
+This copies `~/.codex/auth.json` from the host into the running container.
+

@@ -3,7 +3,6 @@ set -euo pipefail
 
 IMAGE_NAME="${IMAGE_NAME:-aisandbox:latest}"
 CONTAINER_PREFIX="${CONTAINER_PREFIX:-aisandbox}"
-DEFAULT_NETWORK_MODE="${NETWORK_MODE:-none}"
 
 print_usage() {
   cat <<'EOF'
@@ -19,15 +18,16 @@ Usage:
 
 Commands:
   build       Build the Docker image.
-  shell       Open an interactive bash shell in the container.
-  codex-ro    Start Codex in a read-only mounted project with network enabled.
-  codex       Start Codex in a writable mounted project with network enabled.
-  codex-full  Start Codex with danger-full-access in a writable mounted project. (Unsafe)
+  shell       Open an interactive bash shell in the project container.
+  codex-ro    Start Codex with a read-only project mount and read-only sandbox.
+  codex       Start Codex with a writable project mount and workspace-write sandbox.
+  codex-full  Start Codex with a writable project mount and danger-full-access sandbox. (Unsafe)
   down        Stop and remove the container for that project.
 
 Notes:
   - Mount only one project at a time.
   - Use an absolute project path.
+  - All modes have network access.
   - The container name is derived from the project path.
 EOF
 }
@@ -107,19 +107,18 @@ recreate_container() {
 create_container() {
   local container_name="$1"
   local project_path="$2"
-  local network_mode="$3"
+  local mount_mode="$3"
 
   docker run -d \
     --name "$container_name" \
     --hostname "$container_name" \
-    --network "$network_mode" \
+    --network bridge \
     --label aisandbox.project_path="$project_path" \
-    --label aisandbox.network_mode="$network_mode" \
-    --label aisandbox.mount_mode="rw" \
+    --label aisandbox.mount_mode="$mount_mode" \
     --cap-drop=ALL \
     --security-opt no-new-privileges:true \
     -e TERM="${TERM:-xterm-256color}" \
-    -v "$project_path:/workspace" \
+    -v "$project_path:/workspace:$mount_mode" \
     -w /workspace \
     "$IMAGE_NAME" \
     tail -f /dev/null >/dev/null
@@ -127,17 +126,17 @@ create_container() {
 
 ensure_container_running() {
   local project_path="$1"
-  local network_mode="$2"
+  local desired_mount_mode="$2"
   local container_name
-  local actual_network_mode
+  local actual_mount_mode
 
   container_name="$(container_name_for_path "$project_path")"
 
   if container_exists "$container_name"; then
-    actual_network_mode="$(get_container_label "$container_name" "aisandbox.network_mode")"
+    actual_mount_mode="$(get_container_label "$container_name" "aisandbox.mount_mode")"
 
-    if [[ "$actual_network_mode" != "$network_mode" ]]; then
-      echo "Recreating $container_name to change network mode: $actual_network_mode -> $network_mode"
+    if [[ "$actual_mount_mode" != "$desired_mount_mode" ]]; then
+      echo "Recreating $container_name to change mount mode: ${actual_mount_mode:-unknown} -> $desired_mount_mode"
       recreate_container "$container_name"
     fi
   fi
@@ -151,7 +150,7 @@ ensure_container_running() {
     return 0
   fi
 
-  create_container "$container_name" "$project_path" "$network_mode"
+  create_container "$container_name" "$project_path" "$desired_mount_mode"
 }
 
 exec_shell() {
@@ -172,8 +171,8 @@ exec_codex_with_sandbox() {
 }
 
 confirm_dangerous() {
-  echo "⚠️  WARNING: You are about to run Codex with FULL ACCESS."
-  echo "This allows unrestricted file writes and command execution."
+  echo "WARNING: You are about to run Codex with FULL ACCESS."
+  echo "This allows unrestricted file writes and command execution inside the container."
   echo
   read -r -p "Type 'yes' to continue: " confirm
 
@@ -205,55 +204,24 @@ remove_container() {
   fi
 }
 
-ensure_container_running_read_only() {
-  local project_path="$1"
-  local network_mode="$2"
-  local container_name
-  local actual_network_mode
-  local actual_mount_mode
-
-  container_name="$(container_name_for_path "$project_path")"
-
-  if container_exists "$container_name"; then
-    actual_network_mode="$(get_container_label "$container_name" "aisandbox.network_mode")"
-    actual_mount_mode="$(get_container_label "$container_name" "aisandbox.mount_mode")"
-
-    if [[ "$actual_network_mode" != "$network_mode" ]] || [[ "$actual_mount_mode" != "ro" ]]; then
-      echo "Recreating $container_name to match read-only mode"
-      recreate_container "$container_name"
-    fi
-  fi
-
-  if container_is_running "$container_name"; then
-    return 0
-  fi
-
-  if container_exists "$container_name"; then
-    start_existing_container "$container_name"
-    return 0
-  fi
-
-  create_container_read_only "$container_name" "$project_path" "$network_mode"
-}
-
 handle_shell() {
   local project_path="$1"
   validate_project_path "$project_path"
-  ensure_container_running "$project_path" "$DEFAULT_NETWORK_MODE"
+  ensure_container_running "$project_path" "rw"
   exec_shell "$project_path"
 }
 
 handle_codex_ro() {
   local project_path="$1"
   validate_project_path "$project_path"
-  ensure_container_running_read_only "$project_path" "bridge"
+  ensure_container_running "$project_path" "ro"
   exec_codex_with_sandbox "$project_path" "read-only"
 }
 
 handle_codex() {
   local project_path="$1"
   validate_project_path "$project_path"
-  ensure_container_running "$project_path" "bridge"
+  ensure_container_running "$project_path" "rw"
   exec_codex_with_sandbox "$project_path" "workspace-write"
 }
 
@@ -261,7 +229,7 @@ handle_codex_full() {
   local project_path="$1"
   validate_project_path "$project_path"
   confirm_dangerous
-  ensure_container_running "$project_path" "bridge"
+  ensure_container_running "$project_path" "rw"
   exec_codex_full "$project_path"
 }
 
