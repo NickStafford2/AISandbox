@@ -203,6 +203,20 @@ remove_container() {
   fi
 }
 
+ensure_container_running_read_only() {
+  local project_path="$1"
+  local network_mode="$2"
+  local container_name
+
+  container_name="$(container_name_for_path "$project_path")"
+
+  if container_exists "$container_name"; then
+    recreate_container "$container_name"
+  fi
+
+  create_container_read_only "$container_name" "$project_path" "$network_mode"
+}
+
 handle_shell() {
   local project_path="$1"
   validate_project_path "$project_path"
