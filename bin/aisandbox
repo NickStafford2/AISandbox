@@ -3,9 +3,9 @@ set -euo pipefail
 
 IMAGE_NAME="${IMAGE_NAME:-aisandbox:latest}"
 CONTAINER_PREFIX="${CONTAINER_PREFIX:-aisandbox}"
-NETWORK_MODE="${NETWORK_MODE:-none}"
+DEFAULT_NETWORK_MODE="${NETWORK_MODE:-none}"
 
-usage() {
+print_usage() {
   cat <<'EOF'
 AISandbox
 
@@ -30,62 +30,108 @@ Notes:
 EOF
 }
 
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
 require_docker() {
-  command -v docker >/dev/null 2>&1 || {
-    echo "Docker is required but not installed or not on PATH." >&2
+  command -v docker >/dev/null 2>&1 ||
+    die "Docker is required but not installed or not on PATH."
+}
+
+require_exactly_one_arg() {
+  [[ $# -eq 1 ]] || {
+    print_usage
     exit 1
   }
 }
 
+validate_project_path() {
+  local project_path="$1"
+
+  [[ "$project_path" = /* ]] ||
+    die "Project path must be absolute: $project_path"
+
+  [[ -d "$project_path" ]] ||
+    die "Project directory does not exist: $project_path"
+}
+
 project_name_from_path() {
   local project_path="$1"
-  basename "$project_path" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9._-' '-'
+  basename "$project_path" |
+    tr '[:upper:]' '[:lower:]' |
+    tr -cs 'a-z0-9._-' '-'
 }
 
 container_name_for_path() {
   local project_path="$1"
   local project_name
+
   project_name="$(project_name_from_path "$project_path")"
   echo "${CONTAINER_PREFIX}-${project_name}"
 }
 
-validate_project_path() {
-  local project_path="$1"
-  if [[ ! "$project_path" = /* ]]; then
-    echo "Project path must be absolute: $project_path" >&2
-    exit 1
-  fi
-  if [[ ! -d "$project_path" ]]; then
-    echo "Project directory does not exist: $project_path" >&2
-    exit 1
-  fi
+container_is_running() {
+  local container_name="$1"
+  docker ps --format '{{.Names}}' | grep -Fxq "$container_name"
+}
+
+container_exists() {
+  local container_name="$1"
+  docker ps -a --format '{{.Names}}' | grep -Fxq "$container_name"
 }
 
 build_image() {
   docker build -t "$IMAGE_NAME" .
 }
 
+start_existing_container() {
+  local container_name="$1"
+  docker start "$container_name" >/dev/null
+}
+
+create_container() {
+  local container_name="$1"
+  local project_path="$2"
+  local network_mode="$3"
+
+  docker run -d \
+    --name "$container_name" \
+    --hostname "$container_name" \
+    --network "$network_mode" \
+    --cap-drop=ALL \
+    --security-opt no-new-privileges:true \
+    -e TERM="${TERM:-xterm-256color}" \
+    -v "$project_path:/workspace" \
+    -w /workspace \
+    "$IMAGE_NAME" \
+    tail -f /dev/null
+}
+
 ensure_container_running() {
   local project_path="$1"
   local network_mode="$2"
   local container_name
+
   container_name="$(container_name_for_path "$project_path")"
 
-  if docker ps --format '{{.Names}}' | grep -Fxq "$container_name"; then
+  if container_is_running "$container_name"; then
     return 0
   fi
 
-  if docker ps -a --format '{{.Names}}' | grep -Fxq "$container_name"; then
-    docker start "$container_name" >/dev/null
+  if container_exists "$container_name"; then
+    start_existing_container "$container_name"
     return 0
   fi
 
-  docker run -d         --name "$container_name"         --hostname "$container_name"         --network "$network_mode"         -e TERM="${TERM:-xterm-256color}"         -v "$project_path:/workspace"         -w /workspace         "$IMAGE_NAME"         tail -f /dev/null >/dev/null
+  create_container "$container_name" "$project_path" "$network_mode"
 }
 
 exec_shell() {
   local project_path="$1"
   local container_name
+
   container_name="$(container_name_for_path "$project_path")"
   docker exec -it "$container_name" bash
 }
@@ -93,6 +139,7 @@ exec_shell() {
 exec_codex() {
   local project_path="$1"
   local container_name
+
   container_name="$(container_name_for_path "$project_path")"
   docker exec -it "$container_name" codex --sandbox danger-full-access
 }
@@ -100,8 +147,10 @@ exec_codex() {
 remove_container() {
   local project_path="$1"
   local container_name
+
   container_name="$(container_name_for_path "$project_path")"
-  if docker ps -a --format '{{.Names}}' | grep -Fxq "$container_name"; then
+
+  if container_exists "$container_name"; then
     docker rm -f "$container_name" >/dev/null
     echo "Removed $container_name"
   else
@@ -109,45 +158,70 @@ remove_container() {
   fi
 }
 
+handle_shell() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  ensure_container_running "$project_path" "$DEFAULT_NETWORK_MODE"
+  exec_shell "$project_path"
+}
+
+handle_codex() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  ensure_container_running "$project_path" "none"
+  exec_codex "$project_path"
+}
+
+handle_codex_net() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  ensure_container_running "$project_path" "bridge"
+  exec_codex "$project_path"
+}
+
+handle_down() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  remove_container "$project_path"
+}
+
 main() {
   require_docker
 
   local command="${1:-}"
+
   case "$command" in
-    build)
-      build_image
-      ;;
-    shell)
-      [[ $# -eq 2 ]] || { usage; exit 1; }
-      validate_project_path "$2"
-      ensure_container_running "$2" "$NETWORK_MODE"
-      exec_shell "$2"
-      ;;
-    codex)
-      [[ $# -eq 2 ]] || { usage; exit 1; }
-      validate_project_path "$2"
-      ensure_container_running "$2" "none"
-      exec_codex "$2"
-      ;;
-    codex-net)
-      [[ $# -eq 2 ]] || { usage; exit 1; }
-      validate_project_path "$2"
-      ensure_container_running "$2" "bridge"
-      exec_codex "$2"
-      ;;
-    down)
-      [[ $# -eq 2 ]] || { usage; exit 1; }
-      validate_project_path "$2"
-      remove_container "$2"
-      ;;
-    ""|-h|--help|help)
-      usage
-      ;;
-    *)
-      echo "Unknown command: $command" >&2
-      usage
+  build)
+    [[ $# -eq 1 ]] || {
+      print_usage
       exit 1
-      ;;
+    }
+    build_image
+    ;;
+  shell)
+    require_exactly_one_arg "${@:2}"
+    handle_shell "$2"
+    ;;
+  codex)
+    require_exactly_one_arg "${@:2}"
+    handle_codex "$2"
+    ;;
+  codex-net)
+    require_exactly_one_arg "${@:2}"
+    handle_codex_net "$2"
+    ;;
+  down)
+    require_exactly_one_arg "${@:2}"
+    handle_down "$2"
+    ;;
+  "" | -h | --help | help)
+    print_usage
+    ;;
+  *)
+    echo "Unknown command: $command" >&2
+    print_usage
+    exit 1
+    ;;
   esac
 }
 
