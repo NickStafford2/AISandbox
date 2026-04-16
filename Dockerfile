@@ -57,7 +57,7 @@ RUN useradd -ms /bin/bash dev \
     && chown -R dev:dev /workspace /home/dev
 
 # Sometimes mounted repos inside containers trigger Git ownership warnings.
-RUN git config --system --add safe.directory /workspace
+# RUN git config --system --add safe.directory /workspace
 
 # Final container setup
 USER dev
