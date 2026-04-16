@@ -28,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tar \
     tmux \
     xz-utils \
+    bubblewrap \
     && rm -rf /var/lib/apt/lists/*
 
 # Install latest Poetry
