@@ -119,7 +119,6 @@ create_container() {
     --label aisandbox.network_mode="$network_mode" \
     --cap-drop=ALL \
     --security-opt no-new-privileges:true \
-    --security-opt seccomp=default.json \
     -e TERM="${TERM:-xterm-256color}" \
     -v "$project_path:/workspace" \
     -w /workspace \
