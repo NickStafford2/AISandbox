@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+require_docker() {
+  command -v docker >/dev/null 2>&1 ||
+    die "Docker is required but not installed or not on PATH."
+}
+
+require_exactly_one_arg() {
+  [[ $# -eq 1 ]] || {
+    echo "Usage: ./bin/auth-sync /absolute/path/to/project"
+    exit 1
+  }
+}
+
+validate_project_path() {
+  local project_path="$1"
+
+  [[ "$project_path" = /* ]] ||
+    die "Project path must be absolute: $project_path"
+
+  [[ -d "$project_path" ]] ||
+    die "Project directory does not exist: $project_path"
+}
+
+project_name_from_path() {
+  local project_path="$1"
+  basename "$project_path" |
+    tr '[:upper:]' '[:lower:]' |
+    tr -cs 'a-z0-9._-' '-'
+}
+
+container_name_for_path() {
+  local project_path="$1"
+  local project_name
+
+  project_name="$(project_name_from_path "$project_path")"
+  echo "aisandbox-${project_name}"
+}
+
+main() {
+  require_docker
+  require_exactly_one_arg "$@"
+
+  local project_path="$1"
+  local container_name
+  local container_home
+
+  validate_project_path "$project_path"
+
+  [[ -f "$HOME/.codex/auth.json" ]] || {
+    die "No auth file found at ~/.codex/auth.json. Run 'codex login' on host first."
+  }
+
+  container_name="$(container_name_for_path "$project_path")"
+
+  docker ps --format '{{.Names}}' | grep -Fxq "$container_name" ||
+    die "Container $container_name is not running. Start it first with aisandbox."
+
+  container_home="$(docker exec "$container_name" printenv HOME)"
+
+  docker exec "$container_name" mkdir -p "$container_home/.codex"
+  docker cp "$HOME/.codex/auth.json" \
+    "$container_name":"$container_home/.codex/auth.json"
+
+  echo "Auth synced to container: $container_name"
+}
+
+main "$@"
