@@ -1,0 +1,27 @@
+# context-export.toml
+#
+# Patterns use .gitignore-style matching (gitwildmatch semantics).
+
+[context_export]
+# Hard ignore layer.
+# These paths are never searched, never listed, never printed,
+# and cannot be re-included by important_files.
+completely_ignore = [".git/"]
+
+# Exclusions apply only to the FILE LIST.
+# important_files can override these exclusions.
+exclude_from_dir_list = [
+  ".venv/",
+  "__pycache__/",
+  "dist/",
+  "build/",
+  "node_modules/",
+]
+
+# Files whose contents will always be included under "IMPORTANT FILE CONTENTS".
+# Globs are allowed.
+# IMPORTANT: important_files cannot override completely_ignore.
+important_files = ["*"]
+
+# If true, also apply patterns from the project's root .gitignore to the FILE LIST.
+respect_gitignore = true
