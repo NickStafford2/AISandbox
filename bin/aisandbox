@@ -12,16 +12,19 @@ AISandbox
 Usage:
   ./bin/aisandbox build
   ./bin/aisandbox shell /absolute/path/to/project
+  ./bin/aisandbox codex-ro /absolute/path/to/project
   ./bin/aisandbox codex /absolute/path/to/project
   ./bin/aisandbox codex-net /absolute/path/to/project
-  ./bin/aisandbox codex-ro /absolute/path/to/project
+  ./bin/aisandbox codex-full /absolute/path/to/project
   ./bin/aisandbox down /absolute/path/to/project
 
 Commands:
   build      Build the Docker image.
   shell      Open an interactive bash shell in the container.
   codex      Start Codex in the mounted project with networking disabled.
+  codex-ro   Start Codex in the read only mounted project with normal Docker networking.
   codex-net  Start Codex in the mounted project with normal Docker networking.
+  codex-full Start Codex with full access (no sandbox restrictions). (Unsafe)
   down       Stop and remove the container for that project.
 
 Notes:
@@ -187,6 +190,26 @@ exec_codex() {
   local container_name
 
   container_name="$(container_name_for_path "$project_path")"
+  docker exec -it "$container_name" codex --sandbox workspace-write
+}
+
+confirm_dangerous() {
+  echo "⚠️  WARNING: You are about to run Codex with FULL ACCESS."
+  echo "This allows unrestricted file writes and command execution."
+  echo
+  read -r -p "Type 'yes' to continue: " confirm
+
+  [[ "$confirm" == "yes" ]] || {
+    echo "Aborted."
+    exit 1
+  }
+}
+
+exec_codex_full() {
+  local project_path="$1"
+  local container_name
+
+  container_name="$(container_name_for_path "$project_path")"
   docker exec -it "$container_name" codex --sandbox danger-full-access
 }
 
@@ -239,6 +262,14 @@ handle_codex_net() {
   exec_codex "$project_path"
 }
 
+handle_codex_full() {
+  local project_path="$1"
+  validate_project_path "$project_path"
+  confirm_dangerous
+  ensure_container_running "$project_path" "none"
+  exec_codex_full "$project_path"
+}
+
 handle_codex_ro() {
   local project_path="$1"
   validate_project_path "$project_path"
@@ -280,6 +311,10 @@ main() {
   codex-ro)
     require_exactly_one_arg "${@:2}"
     handle_codex_ro "$2"
+    ;;
+  codex-full)
+    require_exactly_one_arg "${@:2}"
+    handle_codex_full "$2"
     ;;
   down)
     require_exactly_one_arg "${@:2}"
